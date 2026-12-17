@@ -2,14 +2,15 @@
  * @file Milestone 3 console UI (Admins section only - client management
  * moved to the top-level "Clients" tab, see admin-clients-overview.tsx).
  * Master Admin invites Super Admins and can manage every admin-tier account
- * (demote to Participant); a Client Admin invites and can demote peer Client
+ * (demote to Participant; Super Admins can also be deleted outright so the
+ * email can be re-invited); a Client Admin invites and can demote peer Client
  * Admins at their own client. Rendered as a tab inside AdminDashboard, gated
  * by the logged-in admin's access tier.
  */
 "use client";
 
 import { useState } from "react";
-import { Loader2, UserPlus, UserMinus } from "lucide-react";
+import { Loader2, UserPlus, UserMinus, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -52,7 +53,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
 import * as supabaseDb from "@/lib/supabase/database";
-import { inviteAdmin } from "@/lib/admin-api-client";
+import { inviteAdmin, deleteSuperAdmin } from "@/lib/admin-api-client";
 import type { Participant } from "@/lib/data";
 
 /**
@@ -76,6 +77,7 @@ function AdminsSection({
   const [name, setName] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [demotingId, setDemotingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const isMasterAdmin = currentAdmin.accessTier === "master_admin";
 
@@ -116,6 +118,18 @@ function AdminsSection({
       toast({ title: "Could not demote", description: error.message, variant: "destructive" });
     } finally {
       setDemotingId(null);
+    }
+  };
+
+  const handleDelete = async (participant: Participant) => {
+    setDeletingId(participant.id);
+    const result = await deleteSuperAdmin(participant.id);
+    setDeletingId(null);
+    if (result.success) {
+      toast({ title: "Deleted", description: `${participant.name}'s account was deleted. You can invite ${participant.email} again.` });
+      onChanged();
+    } else {
+      toast({ title: "Could not delete", description: result.error, variant: "destructive" });
     }
   };
 
@@ -182,7 +196,39 @@ function AdminsSection({
                     {p.accessTier}
                   </Badge>
                 </TableCell>
-                <TableCell className="text-right">
+                <TableCell className="text-right space-x-2">
+                  {isMasterAdmin && p.accessTier === "super_admin" && p.id !== currentAdmin.id && (
+                    <AlertDialog>
+                      <AlertDialogTrigger asChild>
+                        <Button size="sm" variant="destructive" disabled={deletingId === p.id}>
+                          {deletingId === p.id ? (
+                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                          ) : (
+                            <Trash2 className="mr-2 h-4 w-4" />
+                          )}
+                          Delete
+                        </Button>
+                      </AlertDialogTrigger>
+                      <AlertDialogContent>
+                        <AlertDialogHeader>
+                          <AlertDialogTitle>Delete {p.name}?</AlertDialogTitle>
+                          <AlertDialogDescription>
+                            This permanently deletes the Super Admin account for {p.email}. They won&apos;t be able to sign in
+                            with a password or Zoho. Records they created stay. You can invite this email again afterwards.
+                          </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogCancel>Cancel</AlertDialogCancel>
+                          <AlertDialogAction
+                            onClick={() => handleDelete(p)}
+                            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                          >
+                            Delete
+                          </AlertDialogAction>
+                        </AlertDialogFooter>
+                      </AlertDialogContent>
+                    </AlertDialog>
+                  )}
                   {p.id !== currentAdmin.id && p.accessTier !== "master_admin" && (
                     <AlertDialog>
                       <AlertDialogTrigger asChild>

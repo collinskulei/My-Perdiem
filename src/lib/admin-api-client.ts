@@ -22,6 +22,16 @@ export async function inviteAdmin(payload: {
   return { success: true };
 }
 
+/** Master Admin only: permanently deletes a Super Admin so the email can be re-invited. */
+export async function deleteSuperAdmin(participantId: string): Promise<{ success: boolean; error?: string }> {
+  const res = await fetch(`/api/admin/participants/${participantId}`, { method: "DELETE" });
+  const body = await res.json();
+  if (!res.ok) {
+    return { success: false, error: body.error ?? "Failed to delete account" };
+  }
+  return { success: true };
+}
+
 export async function setParticipantDisabled(
   participantId: string,
   disabled: boolean
