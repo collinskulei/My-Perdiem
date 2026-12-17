@@ -1,7 +1,12 @@
 /**
- * @file This page completes the "Forgot Password" flow. Supabase emails the
- * user a link that lands here with a recovery session; once that session is
- * detected, the user can set a new password.
+ * @file Sets a password from an emailed link. Two ways in:
+ *   - Invite (admin invited this person): Supabase puts the session in the
+ *     URL hash (#access_token=...&type=invite). The cookie-based browser
+ *     client uses the PKCE flow and ignores hash tokens, so they are read
+ *     and applied here with setSession(). Shown as "Welcome to Myperdiem".
+ *   - Forgot Password: arrives as ?code=..., which the browser client
+ *     exchanges on its own (detectSessionInUrl) - we just wait for it.
+ * An expired/invalid link shows an error instead of spinning forever.
  */
 "use client";
 
@@ -25,32 +30,114 @@ import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/lib/supabase/client";
 import * as supabaseDb from "@/lib/supabase/database";
 
-/**
- * The main form for setting a new password after following a password-reset email link.
- * @returns {JSX.Element} The rendered reset password card.
- */
+type LinkState = "verifying" | "ready" | "invalid";
+
+function PasswordInput({
+  id,
+  label,
+  value,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id}>{label}</Label>
+      <div className="relative">
+        <Input
+          id={id}
+          type={visible ? "text" : "password"}
+          required
+          autoComplete="new-password"
+          className="pr-10"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="absolute right-1 top-1/2 h-7 w-7 -translate-y-1/2"
+          onClick={() => setVisible((v) => !v)}
+          tabIndex={-1}
+        >
+          {visible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+          <span className="sr-only">{visible ? "Hide password" : "Show password"}</span>
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function ResetPasswordForm() {
   const router = useRouter();
   const { toast } = useToast();
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [isReady, setIsReady] = useState(false);
+  const [linkState, setLinkState] = useState<LinkState>("verifying");
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const [isInvite, setIsInvite] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
-      if (event === "PASSWORD_RECOVERY") {
-        setIsReady(true);
-      }
+    let cancelled = false;
+    const markReady = () => !cancelled && setLinkState("ready");
+    const markInvalid = (message: string) => {
+      if (cancelled) return;
+      setLinkError(message);
+      setLinkState("invalid");
+    };
+
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const query = new URLSearchParams(window.location.search);
+    if (hash.get("type") === "invite") setIsInvite(true);
+
+    // Remove tokens from the address bar either way.
+    if (window.location.hash) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+
+    const linkErrorText = hash.get("error_description") ?? query.get("error_description");
+    if (linkErrorText) {
+      markInvalid(linkErrorText.replace(/\+/g, " "));
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "PASSWORD_RECOVERY" || (session && event === "SIGNED_IN")) markReady();
     });
-    // If the recovery session was already established before this effect ran, allow submission.
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session) {
-        setIsReady(true);
-      }
-    });
-    return () => subscription.unsubscribe();
+
+    const accessToken = hash.get("access_token");
+    const refreshToken = hash.get("refresh_token");
+    if (accessToken && refreshToken) {
+      supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken }).then(({ error }) => {
+        if (error) markInvalid(error.message);
+        else markReady();
+      });
+    } else {
+      supabase.auth.getSession().then(({ data }) => {
+        if (data.session) markReady();
+      });
+    }
+
+    // Never spin forever: if no session shows up, the link is bad or used.
+    const timeout = window.setTimeout(() => {
+      supabase.auth.getSession().then(({ data }) => {
+        if (!data.session) markInvalid("This link is invalid or has expired. Ask for a new invite or password reset link.");
+      });
+    }, 10000);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeout);
+      subscription.unsubscribe();
+    };
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -72,19 +159,17 @@ function ResetPasswordForm() {
       if (error) throw error;
 
       toast({
-        title: "Password Updated",
-        description: "You can now log in with your new password.",
+        title: isInvite ? "Password Set" : "Password Updated",
+        description: isInvite ? "Welcome to Myperdiem." : "You can now log in with your new password.",
       });
 
-      // This flow is also how invited admins/participants accept their
-      // invite and set their first password - send them straight to the
-      // right dashboard instead of back to the login form they'd otherwise
-      // have to fill in while already holding a valid session.
+      // Invited admins/participants already hold a valid session here -
+      // send them straight to the right dashboard.
       const participant = updateData.user ? await supabaseDb.getParticipantById(updateData.user.id) : null;
       router.push(participant && participant.accessTier !== "client_user" ? "/admin" : "/dashboard");
     } catch (error: any) {
       toast({
-        title: "Could Not Update Password",
+        title: isInvite ? "Could Not Set Password" : "Could Not Update Password",
         description: error.message,
         variant: "destructive",
       });
@@ -93,60 +178,56 @@ function ResetPasswordForm() {
     }
   };
 
+  const title = isInvite ? "Welcome to Myperdiem" : "Reset Your Password";
+  const description =
+    linkState === "verifying"
+      ? "Verifying your link..."
+      : linkState === "invalid"
+        ? "This link can't be used."
+        : isInvite
+          ? "Please set your password."
+          : "Enter a new password for your account.";
+
   return (
     <Card className="w-full max-w-sm mx-auto">
       <CardHeader className="text-center">
-        <CardTitle className="text-2xl">Reset Your Password</CardTitle>
-        <CardDescription>
-          {isReady ? "Enter a new password for your account." : "Verifying your reset link..."}
-        </CardDescription>
+        <CardTitle className="text-2xl">{title}</CardTitle>
+        <CardDescription>{description}</CardDescription>
       </CardHeader>
       <form onSubmit={handleSubmit}>
         <CardContent className="space-y-4">
-          {!isReady ? (
+          {linkState === "verifying" && (
             <div className="flex items-center justify-center py-8">
               <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
             </div>
-          ) : (
+          )}
+          {linkState === "invalid" && (
+            <p className="py-4 text-center text-sm text-destructive">{linkError}</p>
+          )}
+          {linkState === "ready" && (
             <>
-              <div className="space-y-2 relative">
-                <Label htmlFor="password">New Password</Label>
-                <Input
-                  id="password"
-                  type={showPassword ? "text" : "password"}
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="absolute right-1 top-7 h-7 w-7"
-                  onClick={() => setShowPassword(!showPassword)}
-                >
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  <span className="sr-only">{showPassword ? "Hide password" : "Show password"}</span>
-                </Button>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="confirmPassword">Confirm New Password</Label>
-                <Input
-                  id="confirmPassword"
-                  type={showPassword ? "text" : "password"}
-                  required
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                />
-              </div>
+              <PasswordInput
+                id="password"
+                label={isInvite ? "Password" : "New Password"}
+                value={password}
+                onChange={setPassword}
+              />
+              <PasswordInput
+                id="confirmPassword"
+                label={isInvite ? "Confirm Password" : "Confirm New Password"}
+                value={confirmPassword}
+                onChange={setConfirmPassword}
+              />
             </>
           )}
         </CardContent>
         <CardFooter className="flex flex-col gap-4">
-          <Button type="submit" className="w-full" disabled={!isReady || isSubmitting}>
-            {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            Update Password
-          </Button>
+          {linkState !== "invalid" && (
+            <Button type="submit" className="w-full" disabled={linkState !== "ready" || isSubmitting}>
+              {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {isInvite ? "Set Password" : "Update Password"}
+            </Button>
+          )}
           <Link href="/" className="text-sm text-muted-foreground underline-offset-4 hover:underline">
             Return to Login
           </Link>
