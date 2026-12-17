@@ -30,6 +30,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/lib/supabase/client";
+import { logSignIn, currentPortalLabel } from "@/lib/activity-log-client";
 import * as supabaseDb from "@/lib/supabase/database";
 import type { AccessTier } from "@/lib/data";
 
@@ -92,7 +93,10 @@ export function AdminLoginForm({
     setIsSubmitting(true);
     try {
       const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) throw error;
+      if (error) {
+        await logSignIn(false, email, currentPortalLabel());
+        throw error;
+      }
       const user = data.user;
 
       const participant = await supabaseDb.getParticipantById(user.id);
@@ -106,8 +110,10 @@ export function AdminLoginForm({
       const clientMatches = isMasterAdmin || !expectedClientId || participant?.clientId === expectedClientId;
 
       if (participant && tierMatches && clientMatches) {
+        await logSignIn(true, email, currentPortalLabel());
         router.push(redirectTo);
       } else {
+        await logSignIn(false, email, currentPortalLabel());
         await supabase.auth.signOut();
         throw new Error("You do not have access to this portal.");
       }

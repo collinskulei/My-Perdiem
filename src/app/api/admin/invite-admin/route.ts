@@ -16,6 +16,7 @@
 import { NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin-server';
+import { logActivity, tierLabel } from '@/lib/activity-log-server';
 
 type InviteBody = {
   email?: string;
@@ -40,7 +41,7 @@ export async function POST(request: Request) {
 
   const { data: caller } = await supabase
     .from('participants')
-    .select('access_tier, client_id')
+    .select('id, name, email, access_tier, client_id')
     .eq('id', user.id)
     .single();
 
@@ -120,6 +121,17 @@ export async function POST(request: Request) {
   if (insertError) {
     return NextResponse.json({ error: insertError.message }, { status: 500 });
   }
+
+  await logActivity(admin, {
+    actor: caller,
+    category: 'account',
+    action: 'invite',
+    summary: `Invited ${name} (${email}) as ${tierLabel(tier)}`,
+    clientId,
+    entityId: invited.user.id,
+    entityLabel: name,
+    details: { email, tier },
+  });
 
   return NextResponse.json({ success: true, userId: invited.user.id });
 }

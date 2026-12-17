@@ -22,6 +22,7 @@ import { PortalHome } from "./portal-home";
 import { AdminManagement } from "./admin-management";
 import { AdminClientsOverview } from "./admin-clients-overview";
 import { AdminSubmissionsTab } from "./admin-submissions-tab";
+import { AdminActivityLogs } from "./admin-activity-logs";
 import { isHomeAdminTab } from "./home-sidebar-navigation";
 
 const TAB_TITLE: Record<string, string> = { management: "Manage", clients: "Clients", submissions: "Submissions" };
@@ -80,6 +81,7 @@ function HomeAdminTabs({ tab }: { tab: string }) {
 
 export function HomeDashboard({ currentTab }: { currentTab: string }) {
   const { activeTab, setActiveTab } = useAdminTab();
+  const portal = usePortal();
 
   // Browser back/forward and direct URL visits - same sync as AdminDashboard.
   useEffect(() => {
@@ -87,6 +89,16 @@ export function HomeDashboard({ currentTab }: { currentTab: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentTab]);
 
+  if (activeTab === "activity") {
+    // Master Admin only (RLS also returns nothing to anyone else).
+    if (portal?.kind !== "master") return <PortalHome />;
+    return (
+      <div className="space-y-6">
+        <h2 className="text-2xl font-bold tracking-tight">Activity Logs</h2>
+        <AdminActivityLogs />
+      </div>
+    );
+  }
   if (isHomeAdminTab(activeTab)) {
     return <HomeAdminTabs tab={activeTab} />;
   }

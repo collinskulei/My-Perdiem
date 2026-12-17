@@ -17,6 +17,7 @@
 import { NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin-server';
+import { logActivity } from '@/lib/activity-log-server';
 
 export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id: targetId } = await params;
@@ -29,7 +30,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
 
   const { data: caller } = await supabase
     .from('participants')
-    .select('access_tier')
+    .select('id, name, email, access_tier, client_id')
     .eq('id', user.id)
     .single();
   if (caller?.access_tier !== 'master_admin') {
@@ -43,7 +44,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
 
   const { data: target } = await admin
     .from('participants')
-    .select('id, access_tier')
+    .select('id, name, email, access_tier')
     .eq('id', targetId)
     .maybeSingle();
   if (!target) {
@@ -79,6 +80,16 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   if (deleteError) {
     return NextResponse.json({ error: deleteError.message }, { status: 500 });
   }
+
+  await logActivity(admin, {
+    actor: caller,
+    category: 'account',
+    action: 'delete_account',
+    summary: `Deleted Super Admin ${target.name} (${target.email})`,
+    entityId: targetId,
+    entityLabel: target.name,
+    details: { email: target.email, tier: target.access_tier },
+  });
 
   return NextResponse.json({ success: true });
 }

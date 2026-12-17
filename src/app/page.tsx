@@ -28,6 +28,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/lib/supabase/client";
+import { logSignIn } from "@/lib/activity-log-client";
 import { useToast } from "@/hooks/use-toast";
 import { useState, useEffect, Suspense } from "react";
 import { Eye, EyeOff, Loader2, Download } from "lucide-react";
@@ -66,6 +67,8 @@ function LoginCard() {
     try {
       const { error } = await supabase.auth.signInWithPassword({ email: participantEmail, password: participantPassword });
       if (error) throw error;
+      // Failed recipient sign-ins aren't logged - only admin-portal failures are.
+      await logSignIn(true, participantEmail, "recipient");
       router.push("/dashboard");
     } catch (error: any) {
       toast({

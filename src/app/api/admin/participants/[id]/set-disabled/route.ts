@@ -15,6 +15,7 @@
 import { NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin-server';
+import { logActivity, tierLabel } from '@/lib/activity-log-server';
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id: targetId } = await params;
@@ -28,7 +29,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
   const { data: caller } = await supabase
     .from('participants')
-    .select('access_tier, client_id')
+    .select('id, name, email, access_tier, client_id')
     .eq('id', user.id)
     .single();
 
@@ -50,7 +51,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   // ("Read participants in scope") is the first line of defense on visibility.
   const { data: target } = await supabase
     .from('participants')
-    .select('id, access_tier, client_id')
+    .select('id, name, email, access_tier, client_id')
     .eq('id', targetId)
     .maybeSingle();
 
@@ -88,6 +89,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (updateError) {
     return NextResponse.json({ error: updateError.message }, { status: 500 });
   }
+
+  await logActivity(admin, {
+    actor: caller,
+    category: 'account',
+    action: body.disabled ? 'deactivate' : 'reactivate',
+    summary: `${body.disabled ? 'Deactivated' : 'Reactivated'} ${tierLabel(target.access_tier)} ${target.name} (${target.email})`,
+    clientId: target.client_id,
+    entityId: targetId,
+    entityLabel: target.name,
+  });
 
   return NextResponse.json({ success: true });
 }

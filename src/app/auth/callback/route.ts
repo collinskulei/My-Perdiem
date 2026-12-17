@@ -19,6 +19,7 @@
 import { NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin-server';
+import { logActivity } from '@/lib/activity-log-server';
 
 const PORTALS = {
   super_admin: { login: '/super-admin', home: '/super-admin/home' },
@@ -62,11 +63,20 @@ export async function GET(request: Request) {
   const admin = createSupabaseAdminClient();
   const { data: participant } = await admin
     .from('participants')
-    .select('access_tier, disabled_at')
+    .select('id, name, email, access_tier, client_id, disabled_at')
     .eq('id', user.id)
     .maybeSingle();
 
+  const portalLabel = portal === 'master_admin' ? 'master-admin' : 'super-admin';
+
   const reject = async (message: string) => {
+    await logActivity(admin, {
+      actor: participant ?? { id: '', email },
+      category: 'sign_in',
+      action: 'sign_in_failed',
+      summary: `Failed sign-in with Zoho (${portalLabel})`,
+      details: { portal: portalLabel, method: 'zoho', reason: message },
+    });
     await supabase.auth.signOut();
     // A Zoho sign-in with no matching invited account creates a fresh auth
     // user - remove it so uninvited people don't accumulate in auth.users.
@@ -88,6 +98,14 @@ export async function GET(request: Request) {
   if (participant.access_tier !== portal && participant.access_tier !== 'master_admin') {
     return reject('You do not have access to this portal.');
   }
+
+  await logActivity(admin, {
+    actor: participant,
+    category: 'sign_in',
+    action: 'sign_in',
+    summary: `Signed in with Zoho (${portalLabel})`,
+    details: { portal: portalLabel, method: 'zoho' },
+  });
 
   return NextResponse.redirect(new URL(home, origin));
 }
