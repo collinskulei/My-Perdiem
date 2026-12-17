@@ -164,9 +164,18 @@ function ResetPasswordForm() {
       });
 
       // Invited admins/participants already hold a valid session here -
-      // send them straight to the right dashboard.
+      // send them straight to their own portal. Client Admins keep the
+      // generic /admin dashboard: they can't read their client's slug here.
       const participant = updateData.user ? await supabaseDb.getParticipantById(updateData.user.id) : null;
-      router.push(participant && participant.accessTier !== "client_user" ? "/admin" : "/dashboard");
+      const destination =
+        participant?.accessTier === "super_admin"
+          ? "/super-admin/home"
+          : participant?.accessTier === "master_admin"
+            ? "/master-admin/home"
+            : participant?.accessTier === "client_admin"
+              ? "/admin"
+              : "/dashboard";
+      router.push(destination);
     } catch (error: any) {
       toast({
         title: isInvite ? "Could Not Set Password" : "Could Not Update Password",
