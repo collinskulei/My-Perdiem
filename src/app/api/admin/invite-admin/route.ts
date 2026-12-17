@@ -95,14 +95,12 @@ export async function POST(request: Request) {
 
   const admin = createSupabaseAdminClient();
 
-  // Opening the invite link confirms the email, which is what lets Supabase
-  // link a later "Sign in with Zoho" to this same account. Super Admins land
-  // on their portal to use Zoho; everyone else sets a password as before
-  // (a Super Admin can still get a password via "Forgot Password?").
-  const origin = new URL(request.url).origin;
+  // Everyone sets an initial password from the invite link. Opening that link
+  // also confirms the email, which is what lets Supabase link a later
+  // "Sign in with Zoho" (Super/Master Admin portals) to this same account.
   const { data: invited, error: inviteError } = await admin.auth.admin.inviteUserByEmail(email, {
     data: { name },
-    redirectTo: tier === 'super_admin' ? `${origin}/super-admin` : `${origin}/reset-password`,
+    redirectTo: `${new URL(request.url).origin}/reset-password`,
   });
 
   if (inviteError || !invited?.user) {
