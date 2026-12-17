@@ -6,7 +6,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -39,15 +39,45 @@ export function AdminLoginForm({
   expectedTier,
   expectedClientId,
   redirectTo,
+  zohoPortal,
+  initialError,
 }: {
   title: string;
   description?: string;
   expectedTier: AccessTier;
   expectedClientId?: string;
   redirectTo: string;
+  /** Shows "Sign in with Zoho"; /auth/callback checks the tier for this portal. */
+  zohoPortal?: "super_admin" | "master_admin";
+  /** Error passed back by /auth/callback via ?error=. */
+  initialError?: string;
 }) {
   const router = useRouter();
   const { toast } = useToast();
+  const [isZohoRedirecting, setIsZohoRedirecting] = useState(false);
+
+  useEffect(() => {
+    if (initialError) {
+      toast({ title: "Login Failed", description: initialError, variant: "destructive" });
+    }
+  }, [initialError, toast]);
+
+  const handleZohoSignIn = async () => {
+    if (!zohoPortal) return;
+    setIsZohoRedirecting(true);
+    // "custom:zoho" is a Supabase custom OIDC provider (configured in the
+    // dashboard, not in code); the SDK's Provider type predates custom
+    // providers, hence the cast.
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "custom:zoho" as unknown as Parameters<typeof supabase.auth.signInWithOAuth>[0]["provider"],
+      options: { redirectTo: `${window.location.origin}/auth/callback?portal=${zohoPortal}` },
+    });
+    if (error) {
+      setIsZohoRedirecting(false);
+      toast({ title: "Login Failed", description: error.message, variant: "destructive" });
+    }
+    // On success the browser leaves for Zoho; /auth/callback takes over.
+  };
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -179,6 +209,25 @@ export function AdminLoginForm({
               Sign In
             </Button>
           </form>
+          {zohoPortal && (
+            <>
+              <div className="my-4 flex items-center gap-3">
+                <div className="h-px flex-1 bg-border" />
+                <span className="text-xs text-muted-foreground">or</span>
+                <div className="h-px flex-1 bg-border" />
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full"
+                onClick={handleZohoSignIn}
+                disabled={isZohoRedirecting}
+              >
+                {isZohoRedirecting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                Sign in with Zoho
+              </Button>
+            </>
+          )}
         </CardContent>
       </Card>
 
